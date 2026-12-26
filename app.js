@@ -73,6 +73,9 @@ async function gemini(text, { signal, image } = {}) {
     throw last;
   } finally { if (step) note(step); }
 }
+/* Can the chosen translator look at pictures? Inside Claude only when the app allows this page to send them. */
+const seesP = LOCAL ? Promise.resolve(true) : sampleP.then(s => s?.limits ? s.limits().then(l => !!l?.images, () => false) : false);
+const canSee = async () => LOCAL ? prefs.quality === 'gemini' && !!prefs.gkey : prefs.quality !== 'other' && await seesP;
 const engineAI = async () => prefs.quality === 'gemini' && LOCAL ? (prefs.gkey ? gemini : null) : sampleP;
 
 async function recents() {
@@ -295,10 +298,10 @@ async function translate() {
     let i = 0; const lane = async () => { while (alive() && i < queue.length) { const k = i++; await run(queue[k], firstAt[k]); } };
     await Promise.all(LOCAL ? [lane()] : [lane(), lane()]);
     if (alive() && missing.length) { const again = missing.splice(0); for (let k = 0; k < again.length && alive(); k += 20) await run(again.slice(k, k + 20)); }
-    let nofig = 0; const pics = LOCAL && prefs.quality === 'gemini' && prefs.figs !== false ? todoFigs() : [];
+    let nofig = 0; const pics = prefs.figs !== false && await canSee() ? todoFigs() : [];
     for (let k = 0; k < pics.length && alive(); k++) {
       me.step = `Đang dịch chữ trong hình ${k + 1}/${pics.length}`; bar();
-      try { await askFig(d0, pics[k], sample, me.ctl.signal); } catch (e) { if (['g_unread', 'refused'].includes(e?.code)) nofig++; else if (!me.stopped) err = e; }
+      try { await askFig(d0, pics[k], sample, me.ctl.signal); } catch (e) { if (['g_unread', 'refused', 'empty_completion', 'image_rejected'].includes(e?.code)) nofig++; else if (!me.stopped) err = e; }
     }
     if (doc === d0) { job = null; const left = wanted().filter(b => !d0.tr[b.id]).length; bar(err ? why(err) : me.stopped ? 'Đã dừng. Phần đã dịch được giữ lại.' : nofig && !left ? `Đã dịch xong phần chữ, còn ${nofig} hình chưa đọc được. Chạm vào hình để thử lại.` : left ? `Còn ${left} đoạn chưa dịch được. Bấm Dịch tiếp để thử lại.` : /lite/.test(me.model || '') ? `Đã dịch xong. Có phần dùng ${me.model} vì model tốt hơn đang bận; hãy đối chiếu kỹ hơn.` : undefined); if (err || nofig || /lite/.test(me.model || '')) $('status').dataset.hold = 1; }
   } catch (e) { if (doc === d0) { job = null; bar(me.stopped ? 'Đã dừng. Phần đã dịch được giữ lại.' : why(e)); } }
@@ -309,14 +312,14 @@ async function translate() {
 /* ---------- words inside pictures ---------- */
 const todoFigs = () => { const p = pick(doc.range, doc.pms.length); return doc.pics.filter(f => p.has(f.n) && !doc.figs[f.id]); };
 async function askFig(d0, f, sample, signal) {
-  const pm = d0.pms[f.n - 1], c = await Figures.crop(d0.pdf, pm, f), image = c.toDataURL('image/jpeg', .9).split(',')[1]; c.width = c.height = 0;
-  const { text } = await sample(Figures.PROMPT + (d0.gloss ? `\n\nGlossary:\n${d0.gloss}` : ''), { signal, image }), items = Figures.parse(text, pm, f); if (!items) throw { code: 'g_unread' };
+  const pm = d0.pms[f.n - 1], c = await Figures.crop(d0.pdf, pm, f), pic = LOCAL ? { image: c.toDataURL('image/jpeg', .9).split(',')[1] } : { ...model(), cache: false, images: [await new Promise(r => c.toBlob(r, 'image/jpeg', .92))] }; c.width = c.height = 0;
+  const { text } = await sample(Figures.PROMPT + (d0.gloss ? `\n\nGlossary:\n${d0.gloss}` : ''), { signal, ...pic }), items = Figures.parse(text, pm, f); if (!items) throw { code: 'g_unread' };
   if (doc !== d0) return; d0.figs[f.id] = { items }; delete d0.layers[f.id]; remember(); touch([f.id]);
 }
 let fig = null, fbusy = null;
-function figure(f, note = '') {
-  if (job) return; fig = f; const it = doc.figs[f.id]?.items || [], can = LOCAL && prefs.quality === 'gemini' && prefs.gkey;
-  say('fsum', it.length ? 'Sửa từng nhãn, hoặc xóa trắng để giữ chữ tiếng Anh.' : doc.figs[f.id] ? 'Không tìm thấy chữ cần dịch trong hình này.' : can ? 'Hình này chưa được dịch.' : 'Muốn dịch chữ trong hình, hãy chọn Gemini tự động trong Tùy chọn ở bản web.');
+async function figure(f, note = '') {
+  if (job) return; const d0 = doc, can = await canSee(); if (doc !== d0 || job) return; fig = f; const it = doc.figs[f.id]?.items || [];
+  say('fsum', it.length ? 'Sửa từng nhãn, hoặc xóa trắng để giữ chữ tiếng Anh.' : doc.figs[f.id] ? 'Không tìm thấy chữ cần dịch trong hình này.' : can ? 'Hình này chưa được dịch.' : 'Muốn dịch chữ trong hình, ' + (LOCAL ? 'hãy chọn Gemini tự động trong Tùy chọn.' : prefs.quality === 'other' ? 'hãy chọn dịch bằng Claude trong Tùy chọn.' : 'hãy cập nhật app Claude rồi mở lại trang này.'));
   $('flist').replaceChildren(...it.map((i, k) => { const l = document.createElement('label'), t = document.createElement('input'); l.textContent = i.en + (i.bad ? ' (số trong bản dịch khác bản gốc nên chưa đưa vào hình; hãy sửa rồi lưu)' : ''); l.classList.toggle('bad', !!i.bad); t.value = i.off ? '' : i.vi; t.dataset.k = k; l.append(t); return l; }));
   $('fkeep').hidden = !it.length; $('fredo').hidden = !can; $('fredo').textContent = doc.figs[f.id] ? 'Dịch lại hình' : 'Dịch hình'; say('fmsg', note); if (!$('fig').open) $('fig').showModal();
 }
@@ -324,7 +327,7 @@ $('fkeep').onclick = () => { const it = doc.figs[fig.id].items; for (const t of 
 $('fig').onclose = () => { fbusy?.abort(); fbusy = null; $('fredo').disabled = false; };
 $('fredo').onclick = async () => {
   const f = fig, ctl = fbusy = new AbortController(); $('fredo').disabled = true; say('fmsg', 'Đang đọc hình...');
-  try { await askFig(doc, f, gemini, ctl.signal); if (fbusy === ctl) figure(f, 'Đã đưa vào trang.'); } catch (e) { if (fbusy === ctl) say('fmsg', e?.code === 'g_unread' ? 'Chưa đọc được hình này. Hãy thử lại.' : why(e)); } finally { if (fbusy === ctl) { fbusy = null; $('fredo').disabled = false; } }
+  try { const s = await engineAI(); if (!s) throw { code: 'not_granted' }; await askFig(doc, f, s, ctl.signal); if (fbusy === ctl) figure(f, 'Đã đưa vào trang.'); } catch (e) { if (fbusy === ctl) say('fmsg', e?.code === 'g_unread' ? 'Chưa đọc được hình này. Hãy thử lại.' : why(e)); } finally { if (fbusy === ctl) { fbusy = null; $('fredo').disabled = false; } }
 };
 
 async function setup() {
@@ -333,7 +336,7 @@ async function setup() {
   $('range').value = doc.range; $('gloss').value = doc.gloss; $('quality').value = prefs.quality || 'opus'; $('refs').checked = prefs.refs !== false; $('terms').checked = prefs.terms !== false; $('figs').checked = prefs.figs !== false;
   $('start').textContent = Object.keys(doc.tr).length ? 'Dịch tiếp' : 'Bắt đầu dịch'; $('setup').returnValue = ''; $('quality').onchange(); $('setup').showModal();
 }
-$('quality').onchange = () => $('keybox').hidden = $('figbox').hidden = $('quality').value !== 'gemini';
+$('quality').onchange = async () => { const q = $('quality').value; $('keybox').hidden = q !== 'gemini'; $('figbox').hidden = q === 'other'; if (!await seesP) $('figbox').hidden = true; };
 $('setup').onclose = () => {
   if (!doc) return; doc.gloss = $('gloss').value.trim(); doc.range = $('range').value.trim(); prefs.quality = $('quality').value; if (prefs.gkey !== $('gkey').value.replace(/\s+/g, '')) { prefs.gkey = $('gkey').value.replace(/\s+/g, ''); gmodels = null; } prefs.refs = $('refs').checked; prefs.terms = $('terms').checked; prefs.figs = $('figs').checked; savePrefs(); remember();
   if ($('setup').returnValue === 'yes') { setView('vi'); if (prefs.quality === 'other') relay(); else translate(); } else bar(Object.keys(doc.tr).length ? undefined : 'Đang xem bản gốc. Bấm Dịch khi sẵn sàng.');
