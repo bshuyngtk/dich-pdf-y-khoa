@@ -582,16 +582,20 @@ const Engine = (() => {
     return fonts;
   }
   const open = bytes => PDFLib.PDFDocument.load(bytes, { updateMetadata:false, throwOnInvalidObject:false, password:'' }).catch(() => PDFLib.PDFDocument.load(bytes, { updateMetadata:false }));
-  async function previewPage(src, pm, tr, sample) {
+  /* pictures with translated words lie over the page: [{ jpg, m, rects }] */
+  async function lay(doc, page, list) {
+    for (const o of list || []) { const im = await doc.embedJpg(o.jpg), L = PDFLib, name = page.node.newXObject('TrHinh', im.ref); page.pushOperators(L.pushGraphicsState(), L.concatTransformationMatrix(...o.m), ...o.rects.map(r => L.rectangle(...r)), L.clip(), L.endPath(), L.drawObject(name), L.popGraphicsState()); }
+  }
+  async function previewPage(src, pm, tr, sample, figs) {
     await loadMetrics();
     const doc = await PDFLib.PDFDocument.create(), [p] = await doc.copyPages(src, [pm.n - 1]); doc.addPage(p);
     const info = applyPage(doc, p, pm, tr, await embed(doc, [pm], tr), sample);
-    return { bytes: await doc.save({ useObjectStreams:false }), ...info };
+    await lay(doc, p, figs); return { bytes: await doc.save({ useObjectStreams:false }), ...info };
   }
-  async function build(bytes, pms, tr, { both, samples, tick }) {
+  async function build(bytes, pms, tr, { both, samples, tick, figs }) {
     await loadMetrics();
     const doc = await open(bytes), src = both ? await open(bytes) : null, fonts = await embed(doc, pms, tr), pages = doc.getPages(), done = [], failed = [];
-    for (const pm of pms) { try { applyPage(doc, pages[pm.n - 1], pm, tr, fonts, samples?.[pm.n]); done.push(pm.n); } catch (e) { console.warn('page', pm.n, e); failed.push(pm.n); } tick?.(pm.n); await new Promise(r => setTimeout(r)); }
+    for (const pm of pms) { try { applyPage(doc, pages[pm.n - 1], pm, tr, fonts, samples?.[pm.n]); await lay(doc, pages[pm.n - 1], await figs?.(pm)); done.push(pm.n); } catch (e) { console.warn('page', pm.n, e); failed.push(pm.n); } tick?.(pm.n); await new Promise(r => setTimeout(r)); }
     if (both) { const cp = await doc.copyPages(src, done.map(n => n - 1)); done.forEach((n, i) => doc.insertPage(n - 1 + i, cp[i])); }
     return { bytes: await doc.save(), failed };
   }

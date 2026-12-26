@@ -61,6 +61,7 @@
     <small>Tạo khóa tại <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a>. Khóa chỉ lưu trên máy này và chỉ gửi tới Google. Với gói miễn phí, Google có thể dùng nội dung bạn gửi để cải thiện sản phẩm. Đừng nhập khóa trên máy dùng chung.</small></div>
   <label class="tick"><input type="checkbox" id="refs" checked> Giữ tài liệu tham khảo bằng tiếng Anh</label>
   <label class="tick"><input type="checkbox" id="terms" checked> Lập bảng thuật ngữ trước khi dịch</label>
+  <label class="tick" id="figbox"><input type="checkbox" id="figs" checked> Dịch cả chữ trong hình (mỗi hình thêm một lần gọi Gemini)</label>
   <details><summary>Bảng thuật ngữ</summary><textarea id="gloss" rows="7" aria-label="Bảng thuật ngữ" placeholder="disc herniation = thoát vị đĩa đệm"></textarea><small>Mỗi dòng một cặp: tiếng Anh = tiếng Việt. Thuật ngữ bạn ghi được ưu tiên.</small></details>
   <div class="acts"><button value="no">Đóng</button><button id="start" class="main" value="yes">Bắt đầu dịch</button></div>
 </form></dialog>
@@ -93,6 +94,11 @@
 
 <dialog id="issues"><form method="dialog"><h2>Cần kiểm tra</h2><p>Các đoạn này có thể đúng, nhưng nên so lại với bản gốc.</p><ul id="ilist"></ul><div class="acts"><button value="no">Đóng</button></div></form></dialog>
 
+<dialog id="fig"><form method="dialog">
+  <h2>Chữ trong hình</h2><p id="fsum"></p><div id="flist"></div>
+  <p class="msg" id="fmsg" role="status"></p>
+  <div class="acts"><button value="no">Đóng</button><button type="button" id="fredo">Dịch hình</button><button type="button" id="fkeep" class="main">Lưu</button></div>
+</form></dialog>
 <dialog id="out"><form method="dialog">
   <h2>Lưu PDF</h2>
   <label class="tick"><input type="radio" name="mode" id="mvi" checked> Chỉ bản dịch</label>
@@ -102,5 +108,6 @@
   <div class="acts"><button value="no">Đóng</button><button type="button" id="dosave" class="main">Lưu tệp</button></div>
 </form></dialog>
 <script src="lib/pdf.min.js"></script><script src="lib/pdf-lib.min.js"></script><script src="lib/fontkit.min.js"></script>
-<script src="engine.js"></script><script src="app.js"></script>
+<script src="engine.js"></script><script src="figures.js"></script>
+<script src="app.js"></script>
 </body></html>

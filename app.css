@@ -62,3 +62,4 @@ summary{min-height:44px;display:flex;align-items:center;font-weight:500;cursor:p
 #linkf{margin-top:18px;max-width:460px}#linkf label{font-size:15px}#linkf div{display:flex;gap:8px;margin-top:6px}#linkf input{flex:1;min-height:48px;padding:9px 12px;border:1px solid #ffffff66;border-radius:10px;background:#ffffff1f;color:#fff;font-size:16px}#linkf input::placeholder{color:#d5e8ea}#linkf button{background:#fff;color:#0b5f73;min-height:48px;white-space:nowrap}
 .go{display:grid;place-items:center;min-height:48px;border-radius:10px;background:var(--act);color:var(--onact);font-weight:700;text-decoration:none}.go.alt{background:var(--soft);color:var(--ink)}
 #keybox{display:grid;gap:8px}#keybox a{color:inherit}#ready{display:grid;gap:8px;margin-top:8px}
+#flist{display:grid;gap:14px}#flist label{display:grid;gap:4px;font-size:14px;color:var(--dim);overflow-wrap:anywhere}#flist .bad{color:var(--ink);font-weight:500}

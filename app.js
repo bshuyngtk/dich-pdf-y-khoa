@@ -10,7 +10,7 @@ const LOCAL = !window.claude?.use;                         // opened as an ordin
 /* ---------- storage on this device ---------- */
 const DB = new Promise(done => { try { const r = indexedDB.open('dich-pdf', 1); r.onupgradeneeded = () => { r.result.createObjectStore('meta', { keyPath:'id' }); r.result.createObjectStore('file'); }; r.onsuccess = () => done(r.result); r.onerror = () => done(null); } catch { done(null); } });
 const tx = async (store, mode, fn) => { const d = await DB; if (!d) return null; return new Promise(done => { try { const t = d.transaction(store, mode), q = fn(t.objectStore(store)); t.oncomplete = () => done(q?.result ?? true); t.onerror = t.onabort = () => done(null); } catch { done(null); } }); };
-const remember = () => { if (!doc) return; const { id, name, tr, gloss, seen, range } = doc; return tx('meta', 'readwrite', s => s.put({ id, name, tr, gloss, seen, range, pages: doc.pms.length, done: Object.keys(tr).length, all: doc.todo, at: Date.now() })); };
+const remember = () => { if (!doc) return; const { id, name, tr, gloss, seen, range, figs } = doc; return tx('meta', 'readwrite', s => s.put({ id, name, tr, gloss, seen, range, figs, pages: doc.pms.length, done: Object.keys(tr).length, all: doc.todo, at: Date.now() })); };
 const prefs = (() => { try { return JSON.parse(localStorage.getItem('dich-pdf') || '{}'); } catch { return {}; } })();
 const savePrefs = () => { try { localStorage.setItem('dich-pdf', JSON.stringify(prefs)); } catch {} };
 
@@ -37,12 +37,12 @@ async function glist(signal) {
   if (!l.length) throw { code: 'g_model' }; return l;
 }
 /* Streams the answer: Safari drops a request that stays silent for about a minute. */
-async function gstream(m, text, signal) {
+async function gstream(m, text, signal, image) {
   const ctl = new AbortController(), stop = () => ctl.abort(); signal?.addEventListener('abort', stop); let timer; const alive = () => { clearTimeout(timer); timer = setTimeout(stop, 90000); };
   let out = '', end = '', buf = '';
   const line = l => { if (!l.startsWith('data:')) return; let j; try { j = JSON.parse(l.slice(5)); } catch { return; } if (j.error) throw { code: j.error.code === 429 ? 'g_limit' : 'g_busy', detail: `${j.error.code} ${j.error.message || ''}`.slice(0, 220) }; const c = j.candidates?.[0]; for (const p of c?.content?.parts || []) if (!p.thought) out += p.text || ''; end = c?.finishReason || j.promptFeedback?.blockReason || end; };
   try {
-    alive(); const body = { contents: [{ role: 'user', parts: [{ text }] }], ...(gplain.has(m) ? {} : { generationConfig: { thinkingConfig: { includeThoughts: true } } }) };
+    alive(); const body = { contents: [{ role: 'user', parts: [...(image ? [{ inlineData: { mimeType: 'image/jpeg', data: image } }] : []), { text }] }], ...(gplain.has(m) ? {} : { generationConfig: { thinkingConfig: { includeThoughts: true } } }) };
     const r = await gfetch(`models/${m}:streamGenerateContent?alt=sse`, body, ctl.signal), rd = r.body.getReader(), dec = new TextDecoder();
     for (;;) { const { done, value } = await rd.read(); if (done) break; alive(); buf += dec.decode(value, { stream: true }); const ls = buf.split(/\r?\n/); buf = ls.pop(); ls.forEach(line); }
     line(buf); if (!out.trim()) throw end && end !== 'STOP' ? { code: 'refused' } : { code: 'g_busy', detail: 'Gemini trả về rỗng' };
@@ -53,14 +53,14 @@ async function gstream(m, text, signal) {
     throw e?.code && typeof e.code === 'string' ? e : { code: 'g_net', detail: String(e?.message || e) };
   } finally { clearTimeout(timer); signal?.removeEventListener('abort', stop); }
 }
-async function gemini(text, { signal } = {}) {
+async function gemini(text, { signal, image } = {}) {
   const note = t => { if (job) { job.step = t; bar(); } }, step = job?.step, rest = async n => { for (let t = 0; t < n && !signal?.aborted; t++) await sleep(1000); if (signal?.aborted) throw { code: 'cancelled' }; };
   let last;
   try {
     for (let k = 0; !gmodels; k++) try { gmodels = await glist(signal); } catch (e) { if (signal?.aborted) throw { code: 'cancelled' }; if (k > 1 || !['g_busy', 'g_net'].includes(e.code)) throw e; note('Đang kết nối lại với Gemini'); await rest(3); }
     for (let round = 0; round < 2; round++) {
       for (const m of [...gmodels]) for (let turn = 0; ; turn++) {
-        try { const t = await gstream(m, text, signal); if (gmodels[0] !== m) gmodels = [m, ...gmodels.filter(x => x !== m)]; if (job) job.model = m; return { text: t }; }
+        try { const t = await gstream(m, text, signal, image); if (gmodels[0] !== m) gmodels = [m, ...gmodels.filter(x => x !== m)]; if (job) job.model = m; return { text: t }; }
         catch (e) {
           if (e.code === 'cancelled' || e.code === 'refused' || e.code === 'g_key' || e.code === 'g_place') throw e;
           last = e; if (e.status === 400 && !gplain.has(m)) { gplain.add(m); continue; }
@@ -99,7 +99,8 @@ async function load(name, buf, meta) {
     for (let n = 1; n <= pdf.numPages; n++) { say('homemsg', `Đang đọc trang ${n}/${pdf.numPages}`); pms.push(await Engine.analyse(await pdf.getPage(n), n)); if (n % 4 === 0) await sleep(0); }
     Engine.markReferences(pms);
     const map = new Map(); for (const p of pms) for (const b of p.blocks) map.set(b.id, b);
-    doc = { id, name, buf, pdf, pms, map, src: null, tr: meta?.tr || {}, gloss: meta?.gloss || '', seen: meta?.seen || {}, range: meta?.range || '', flags: {}, samples: {} };
+    doc = { id, name, buf, pdf, pms, map, src: null, tr: meta?.tr || {}, gloss: meta?.gloss || '', seen: meta?.seen || {}, range: meta?.range || '', flags: {}, samples: {}, figs: meta?.figs || {}, layers: {} };
+    doc.pics = pms.flatMap(Figures.find);
     doc.todo = [...map.values()].filter(b => !b.keep && !b.ref).length;
     if (!doc.todo) { say('homemsg', 'Tệp này không có lớp chữ, có thể là bản quét. Hãy chạy OCR (ví dụ ứng dụng quét có nhận dạng chữ) rồi chọn lại.'); pdf.destroy(); doc = null; return; }
     for (const k in doc.tr) flag(k);
@@ -156,7 +157,7 @@ async function draw() {
       const top = $('pages').scrollTop, n = [...near].filter(n => box(n)?.drawn !== view + box(n).rev).sort((a, b) => Math.abs(box(a).offsetTop - top) - Math.abs(box(b).offsetTop - top))[0];
       if (!n) break;
       const d = box(n), key = view + d.rev, pm = d0.pms[n - 1]; let c = null;
-      try { c = await paint(d0, pm, view === 'vi' && pm.blocks.some(b => d0.tr[b.id]), d.clientWidth); } catch (e) { console.warn('trang', n, e); }
+      try { c = await paint(d0, pm, view === 'vi' && (pm.blocks.some(b => d0.tr[b.id]) || d0.pics.some(f => f.n === n && Figures.live(d0.figs[f.id]))), d.clientWidth); } catch (e) { console.warn('trang', n, e); }
       if (doc !== d0) break;
       if (c && near.has(n)) { d.querySelector('canvas')?.remove(); d.prepend(c); } d.drawn = key; await sleep(0);
     }
@@ -177,11 +178,15 @@ async function sampler(d0, pm) {
     if (!px.length) return '1 1 1'; px.sort((a, b) => a[0] + a[1] + a[2] - b[0] - b[1] - b[2]); return px[Math.floor(px.length * .7)].map(q => (q / 255).toFixed(3)).join(' ');
   };
 }
+async function layers(d0, pm) {
+  const out = []; for (const f of d0.pics) if (f.n === pm.n && Figures.live(d0.figs[f.id])) try { out.push(d0.layers[f.id] = d0.layers[f.id] || await Figures.overlay(d0.pdf, pm, f, d0.figs[f.id].items)); } catch (e) { console.warn('hình', f.id, e); }
+  return out;
+}
 async function paint(d0, pm, translated, width) {
   if (!translated) return (await render(d0.pdf, pm.n, width)).c;
   d0.src = d0.src || await Engine.open(new Uint8Array(d0.buf.slice(0)));
   if (!(pm.n in d0.samples)) d0.samples[pm.n] = await sampler(d0, pm);
-  const r = await Engine.previewPage(d0.src, pm, d0.tr, d0.samples[pm.n]);
+  const r = await Engine.previewPage(d0.src, pm, d0.tr, d0.samples[pm.n], await layers(d0, pm));
   for (const id of r.over) if (d0.tr[id]) (d0.flags[id] = d0.flags[id] || new Set()).add('Chữ dài hơn chỗ trống trên trang');
   const p = await openPdf(r.bytes); try { return (await render(p, 1, width)).c; } finally { p.destroy(); bar(); }
 }
@@ -190,7 +195,8 @@ function tap(e, d, pm) {
   doc.pdf.getPage(pm.n).then(pg => {
     const r = d.getBoundingClientRect(), v = pg.getViewport({ scale: r.width / pg.getViewport({ scale: 1 }).width }), [x, y] = Engine.fromPage(pm, ...v.convertToPdfPoint(e.clientX - r.left, e.clientY - r.top));
     const hit = pm.blocks.filter(b => !b.keep && x > b.x0 - 4 && x < b.x1 + 4 && y < b.top + 4 && y > b.bot - 4).sort((a, b) => (a.x1 - a.x0) * (a.top - a.bot) - (b.x1 - b.x0) * (b.top - b.bot))[0];
-    if (hit) edit(hit.id);
+    if (hit) return edit(hit.id);
+    const f = doc?.pics.find(f => f.n === pm.n && x > f.x0 && x < f.x1 && y > f.y0 && y < f.y1); if (f) figure(f);
   });
 }
 const setView = v => { view = v; $('vVi').setAttribute('aria-pressed', v === 'vi'); $('vEn').setAttribute('aria-pressed', v === 'en'); draw(); };
@@ -289,21 +295,47 @@ async function translate() {
     let i = 0; const lane = async () => { while (alive() && i < queue.length) { const k = i++; await run(queue[k], firstAt[k]); } };
     await Promise.all(LOCAL ? [lane()] : [lane(), lane()]);
     if (alive() && missing.length) { const again = missing.splice(0); for (let k = 0; k < again.length && alive(); k += 20) await run(again.slice(k, k + 20)); }
-    if (doc === d0) { job = null; const left = wanted().filter(b => !d0.tr[b.id]).length; bar(err ? why(err) : me.stopped ? 'Đã dừng. Phần đã dịch được giữ lại.' : left ? `Còn ${left} đoạn chưa dịch được. Bấm Dịch tiếp để thử lại.` : /lite/.test(me.model || '') ? `Đã dịch xong. Có phần dùng ${me.model} vì model tốt hơn đang bận; hãy đối chiếu kỹ hơn.` : undefined); if (err || /lite/.test(me.model || '')) $('status').dataset.hold = 1; }
+    let nofig = 0; const pics = LOCAL && prefs.quality === 'gemini' && prefs.figs !== false ? todoFigs() : [];
+    for (let k = 0; k < pics.length && alive(); k++) {
+      me.step = `Đang dịch chữ trong hình ${k + 1}/${pics.length}`; bar();
+      try { await askFig(d0, pics[k], sample, me.ctl.signal); } catch (e) { if (['g_unread', 'refused'].includes(e?.code)) nofig++; else if (!me.stopped) err = e; }
+    }
+    if (doc === d0) { job = null; const left = wanted().filter(b => !d0.tr[b.id]).length; bar(err ? why(err) : me.stopped ? 'Đã dừng. Phần đã dịch được giữ lại.' : nofig && !left ? `Đã dịch xong phần chữ, còn ${nofig} hình chưa đọc được. Chạm vào hình để thử lại.` : left ? `Còn ${left} đoạn chưa dịch được. Bấm Dịch tiếp để thử lại.` : /lite/.test(me.model || '') ? `Đã dịch xong. Có phần dùng ${me.model} vì model tốt hơn đang bận; hãy đối chiếu kỹ hơn.` : undefined); if (err || nofig || /lite/.test(me.model || '')) $('status').dataset.hold = 1; }
   } catch (e) { if (doc === d0) { job = null; bar(me.stopped ? 'Đã dừng. Phần đã dịch được giữ lại.' : why(e)); } }
   finally { if (job === me) job = null; if (doc === d0) { remember(); for (const d of $('pages').children) d.classList.remove('wait'); bar(); } }
 }
 
 /* ---------- sheets ---------- */
+/* ---------- words inside pictures ---------- */
+const todoFigs = () => { const p = pick(doc.range, doc.pms.length); return doc.pics.filter(f => p.has(f.n) && !doc.figs[f.id]); };
+async function askFig(d0, f, sample, signal) {
+  const pm = d0.pms[f.n - 1], c = await Figures.crop(d0.pdf, pm, f), image = c.toDataURL('image/jpeg', .9).split(',')[1]; c.width = c.height = 0;
+  const { text } = await sample(Figures.PROMPT + (d0.gloss ? `\n\nGlossary:\n${d0.gloss}` : ''), { signal, image }), items = Figures.parse(text, pm, f); if (!items) throw { code: 'g_unread' };
+  if (doc !== d0) return; d0.figs[f.id] = { items }; delete d0.layers[f.id]; remember(); touch([f.id]);
+}
+let fig = null, fbusy = null;
+function figure(f, note = '') {
+  if (job) return; fig = f; const it = doc.figs[f.id]?.items || [], can = LOCAL && prefs.quality === 'gemini' && prefs.gkey;
+  say('fsum', it.length ? 'Sửa từng nhãn, hoặc xóa trắng để giữ chữ tiếng Anh.' : doc.figs[f.id] ? 'Không tìm thấy chữ cần dịch trong hình này.' : can ? 'Hình này chưa được dịch.' : 'Muốn dịch chữ trong hình, hãy chọn Gemini tự động trong Tùy chọn ở bản web.');
+  $('flist').replaceChildren(...it.map((i, k) => { const l = document.createElement('label'), t = document.createElement('input'); l.textContent = i.en + (i.bad ? ' (số trong bản dịch khác bản gốc nên chưa đưa vào hình; hãy sửa rồi lưu)' : ''); l.classList.toggle('bad', !!i.bad); t.value = i.off ? '' : i.vi; t.dataset.k = k; l.append(t); return l; }));
+  $('fkeep').hidden = !it.length; $('fredo').hidden = !can; $('fredo').textContent = doc.figs[f.id] ? 'Dịch lại hình' : 'Dịch hình'; say('fmsg', note); if (!$('fig').open) $('fig').showModal();
+}
+$('fkeep').onclick = () => { const it = doc.figs[fig.id].items; for (const t of $('flist').querySelectorAll('input')) { const i = it[t.dataset.k], v = t.value.trim(); if (!v) i.off = true; else { if (v !== i.vi) delete i.bad; i.vi = v; delete i.off; } } delete doc.layers[fig.id]; remember(); touch([fig.id]); $('fig').close(); };
+$('fig').onclose = () => { fbusy?.abort(); fbusy = null; $('fredo').disabled = false; };
+$('fredo').onclick = async () => {
+  const f = fig, ctl = fbusy = new AbortController(); $('fredo').disabled = true; say('fmsg', 'Đang đọc hình...');
+  try { await askFig(doc, f, gemini, ctl.signal); if (fbusy === ctl) figure(f, 'Đã đưa vào trang.'); } catch (e) { if (fbusy === ctl) say('fmsg', e?.code === 'g_unread' ? 'Chưa đọc được hình này. Hãy thử lại.' : why(e)); } finally { if (fbusy === ctl) { fbusy = null; $('fredo').disabled = false; } }
+};
+
 async function setup() {
   await choices(); if (!doc) return; $('gkey').value = prefs.gkey || '';
   const c = doc.todo; say('sum', `${doc.pms.length} trang, ${c} đoạn văn, tiêu đề và ô bảng cần dịch.`);
-  $('range').value = doc.range; $('gloss').value = doc.gloss; $('quality').value = prefs.quality || 'opus'; $('refs').checked = prefs.refs !== false; $('terms').checked = prefs.terms !== false;
+  $('range').value = doc.range; $('gloss').value = doc.gloss; $('quality').value = prefs.quality || 'opus'; $('refs').checked = prefs.refs !== false; $('terms').checked = prefs.terms !== false; $('figs').checked = prefs.figs !== false;
   $('start').textContent = Object.keys(doc.tr).length ? 'Dịch tiếp' : 'Bắt đầu dịch'; $('setup').returnValue = ''; $('quality').onchange(); $('setup').showModal();
 }
-$('quality').onchange = () => $('keybox').hidden = $('quality').value !== 'gemini';
+$('quality').onchange = () => $('keybox').hidden = $('figbox').hidden = $('quality').value !== 'gemini';
 $('setup').onclose = () => {
-  if (!doc) return; doc.gloss = $('gloss').value.trim(); doc.range = $('range').value.trim(); prefs.quality = $('quality').value; if (prefs.gkey !== $('gkey').value.replace(/\s+/g, '')) { prefs.gkey = $('gkey').value.replace(/\s+/g, ''); gmodels = null; } prefs.refs = $('refs').checked; prefs.terms = $('terms').checked; savePrefs(); remember();
+  if (!doc) return; doc.gloss = $('gloss').value.trim(); doc.range = $('range').value.trim(); prefs.quality = $('quality').value; if (prefs.gkey !== $('gkey').value.replace(/\s+/g, '')) { prefs.gkey = $('gkey').value.replace(/\s+/g, ''); gmodels = null; } prefs.refs = $('refs').checked; prefs.terms = $('terms').checked; prefs.figs = $('figs').checked; savePrefs(); remember();
   if ($('setup').returnValue === 'yes') { setView('vi'); if (prefs.quality === 'other') relay(); else translate(); } else bar(Object.keys(doc.tr).length ? undefined : 'Đang xem bản gốc. Bấm Dịch khi sẵn sàng.');
 };
 $('go').onclick = () => job ? stop() : setup();
@@ -351,8 +383,8 @@ $('save').onclick = async () => { const can = LOCAL || await savesP; say('omsg',
 $('dosave').onclick = async () => {
   const saves = await savesP, d0 = doc, both = $('mboth').checked; $('dosave').disabled = true;
   try {
-    const pms = d0.pms.filter(p => p.blocks.some(b => d0.tr[b.id])); for (const p of pms) if (!(p.n in d0.samples)) d0.samples[p.n] = await sampler(d0, p);
-    const r = await Engine.build(new Uint8Array(d0.buf.slice(0)), pms, d0.tr, { both, samples: d0.samples, tick: n => say('omsg', `Đang ghép trang ${n}/${d0.pms.length}`) });
+    const pms = d0.pms.filter(p => p.blocks.some(b => d0.tr[b.id]) || d0.pics.some(f => f.n === p.n && Figures.live(d0.figs[f.id]))); for (const p of pms) if (!(p.n in d0.samples)) d0.samples[p.n] = await sampler(d0, p);
+    const r = await Engine.build(new Uint8Array(d0.buf.slice(0)), pms, d0.tr, { both, samples: d0.samples, figs: pm => layers(d0, pm), tick: n => say('omsg', `Đang ghép trang ${n}/${d0.pms.length}`) });
     if (r.failed.length) say('omsg', `Trang ${r.failed.join(', ')} không ghép được bản dịch nên giữ nguyên bản gốc.`); else say('omsg', 'Đang chờ bạn xác nhận lưu.');
     const name = d0.name.replace(/\.pdf$/i, '') + (both ? '-song-ngu.pdf' : '-tieng-viet.pdf'), blob = new Blob([r.bytes], { type: 'application/pdf' });
     if (LOCAL) {
