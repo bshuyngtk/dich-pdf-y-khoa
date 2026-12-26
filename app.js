@@ -22,25 +22,56 @@ if (LOCAL) {
 const choices = async () => { const ok = LOCAL ? ['gemini', 'other'] : (await sampleP) ? ['opus', 'fast', 'other'] : ['other']; for (const o of $('quality').options) o.hidden = o.disabled = !ok.includes(o.value); if (!ok.includes(prefs.quality)) prefs.quality = LOCAL ? 'other' : ok[0]; return ok; };
 const G = 'https://generativelanguage.googleapis.com/v1beta/';
 async function gfetch(path, body, signal) {
-  let r; try { r = await fetch(G + path, { method: body ? 'POST' : 'GET', signal, headers: { 'x-goog-api-key': prefs.gkey, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body && JSON.stringify(body) }); } catch { throw { code: signal?.aborted ? 'cancelled' : 'upstream_error' }; }
-  const j = await r.json().catch(() => ({})); if (r.ok) return j;
-  const d = JSON.stringify(j.error || {}), wait = +(d.match(/"retryDelay":"([\d.]+)s"/) || [])[1] || 0;
-  throw { code: r.status === 429 ? 'g_limit' : /API_KEY|PERMISSION/.test(d) || r.status === 401 || r.status === 403 ? 'g_key' : r.status === 404 ? 'g_model' : 'upstream_error', wait: /PerDay/i.test(d) ? 0 : wait };
+  if (!/^[\x21-\x7e]+$/.test(prefs.gkey || '')) throw { code: 'g_key' };
+  let r; try { r = await fetch(G + path, { method: body ? 'POST' : 'GET', signal, headers: { 'x-goog-api-key': prefs.gkey, ...(body ? { 'content-type': 'application/json' } : {}) }, body: body && JSON.stringify(body) }); } catch (e) { throw { code: 'g_net', detail: String(e?.message || e) }; }
+  if (r.ok) return r;
+  const j = await r.json().catch(() => ({})), d = JSON.stringify(j.error || {}), wait = +(d.match(/"retryDelay":"([\d.]+)s"/) || [])[1] || 0, detail = `${r.status} ${j.error?.message || ''}`.trim().slice(0, 220);
+  throw { status: r.status, detail, wait: /PerDay|limit: 0\b/i.test(d) ? 0 : wait, code: r.status === 429 ? 'g_limit' : /location is not supported/i.test(d) ? 'g_place' : /API_KEY|PERMISSION/.test(d) || r.status === 401 || r.status === 403 ? 'g_key' : r.status === 404 ? 'g_model' : r.status >= 500 ? 'g_busy' : 'g_other' };
 }
-let gmodel = '';
-async function gemini(text, { signal } = {}) {
-  if (!gmodel) {
-    const { models = [] } = await gfetch('models?pageSize=1000', null, signal), n = models.filter(m => m.supportedGenerationMethods?.includes('generateContent')).map(m => m.name.replace('models/', ''));
-    gmodel = n.includes('gemini-flash-latest') ? 'gemini-flash-latest' : n.filter(m => /^gemini-[\d.]+-flash$/.test(m)).sort((a, b) => parseFloat(b.slice(7)) - parseFloat(a.slice(7)))[0]; if (!gmodel) throw { code: 'g_model' };
-  }
-  for (let turn = 0; ; turn++) try {
-    const j = await gfetch(`models/${gmodel}:generateContent`, { contents: [{ role: 'user', parts: [{ text }] }], generationConfig: { temperature: .2 } }, signal), c = j.candidates?.[0], out = (c?.content?.parts || []).filter(p => !p.thought).map(p => p.text || '').join('');
-    if (!out.trim()) throw { code: 'refused' }; return { text: c.finishReason === 'MAX_TOKENS' ? out.replace(/\[\[[^[]*$/, '') : out };
+/* Best model first, then the ones to fall back on when Google is overloaded or a daily allowance is used up. */
+let gmodels = null, gplain = new Set();
+async function glist(signal) {
+  const { models = [] } = await (await gfetch('models?pageSize=1000', null, signal)).json(), n = models.filter(m => m.supportedGenerationMethods?.includes('generateContent')).map(m => m.name.replace('models/', ''));
+  const v = re => n.filter(m => re.test(m)).sort((a, b) => parseFloat(b.slice(7)) - parseFloat(a.slice(7)));
+  const l = [...n.filter(m => m === 'gemini-flash-latest'), ...v(/^gemini-[\d.]+-flash$/).slice(0, 3), ...n.filter(m => m === 'gemini-flash-lite-latest'), ...v(/^gemini-[\d.]+-flash-lite$/).slice(0, 1)];
+  if (!l.length) throw { code: 'g_model' }; return l;
+}
+/* Streams the answer: Safari drops a request that stays silent for about a minute. */
+async function gstream(m, text, signal) {
+  const ctl = new AbortController(), stop = () => ctl.abort(); signal?.addEventListener('abort', stop); let timer; const alive = () => { clearTimeout(timer); timer = setTimeout(stop, 90000); };
+  let out = '', end = '', buf = '';
+  const line = l => { if (!l.startsWith('data:')) return; let j; try { j = JSON.parse(l.slice(5)); } catch { return; } if (j.error) throw { code: j.error.code === 429 ? 'g_limit' : 'g_busy', detail: `${j.error.code} ${j.error.message || ''}`.slice(0, 220) }; const c = j.candidates?.[0]; for (const p of c?.content?.parts || []) if (!p.thought) out += p.text || ''; end = c?.finishReason || j.promptFeedback?.blockReason || end; };
+  try {
+    alive(); const body = { contents: [{ role: 'user', parts: [{ text }] }], ...(gplain.has(m) ? {} : { generationConfig: { thinkingConfig: { includeThoughts: true } } }) };
+    const r = await gfetch(`models/${m}:streamGenerateContent?alt=sse`, body, ctl.signal), rd = r.body.getReader(), dec = new TextDecoder();
+    for (;;) { const { done, value } = await rd.read(); if (done) break; alive(); buf += dec.decode(value, { stream: true }); const ls = buf.split(/\r?\n/); buf = ls.pop(); ls.forEach(line); }
+    line(buf); if (!out.trim()) throw end && end !== 'STOP' ? { code: 'refused' } : { code: 'g_busy', detail: 'Gemini trả về rỗng' };
+    return end === 'STOP' ? out : out.replace(/\[\[[^[]*$/, '');
   } catch (e) {
-    if (e.code !== 'g_limit' || !e.wait || e.wait > 65 || turn > 1) throw e;
-    if (job) { const s = job.step; job.step = 'Gemini yêu cầu chờ một lát'; bar(); for (let t = 0; t < e.wait + 1 && !signal?.aborted; t++) await sleep(1000); if (job) job.step = s; bar(); } else await sleep(e.wait * 1000);
     if (signal?.aborted) throw { code: 'cancelled' };
-  }
+    const kept = out.replace(/\[\[[^[]*$/, ''); if (kept.includes('[[')) return kept;      // keep what arrived; the rest is asked for again
+    throw e?.code && typeof e.code === 'string' ? e : { code: 'g_net', detail: String(e?.message || e) };
+  } finally { clearTimeout(timer); signal?.removeEventListener('abort', stop); }
+}
+async function gemini(text, { signal } = {}) {
+  const note = t => { if (job) { job.step = t; bar(); } }, step = job?.step, rest = async n => { for (let t = 0; t < n && !signal?.aborted; t++) await sleep(1000); if (signal?.aborted) throw { code: 'cancelled' }; };
+  let last;
+  try {
+    for (let k = 0; !gmodels; k++) try { gmodels = await glist(signal); } catch (e) { if (signal?.aborted) throw { code: 'cancelled' }; if (k > 1 || !['g_busy', 'g_net'].includes(e.code)) throw e; note('Đang kết nối lại với Gemini'); await rest(3); }
+    for (let round = 0; round < 2; round++) {
+      for (const m of [...gmodels]) for (let turn = 0; ; turn++) {
+        try { const t = await gstream(m, text, signal); if (gmodels[0] !== m) gmodels = [m, ...gmodels.filter(x => x !== m)]; if (job) job.model = m; return { text: t }; }
+        catch (e) {
+          if (e.code === 'cancelled' || e.code === 'refused' || e.code === 'g_key' || e.code === 'g_place') throw e;
+          last = e; if (e.status === 400 && !gplain.has(m)) { gplain.add(m); continue; }
+          if (e.code === 'g_limit' && e.wait && e.wait <= 65 && turn < 2) { note('Gemini yêu cầu chờ một lát'); await rest(e.wait + 1); note(step); continue; }
+          note('Gemini đang bận, thử model khác'); break;
+        }
+      }
+      if (!round && last.code !== 'g_limit') { note('Gemini đang quá tải, chờ rồi thử lại'); await rest(10); } else break;
+    }
+    throw last;
+  } finally { if (step) note(step); }
 }
 const engineAI = async () => prefs.quality === 'gemini' && LOCAL ? (prefs.gkey ? gemini : null) : sampleP;
 
@@ -219,8 +250,8 @@ function flag(id) {
   if (s.length > 160 && v.length < s.length * .55) f.add('Bản dịch ngắn bất thường');
   if (f.size) doc.flags[id] = f;
 }
-const WHY = { g_limit: 'Đã tạm dừng vì chạm giới hạn của Gemini. Phần đã dịch được giữ lại; hãy bấm Dịch tiếp sau, hoặc chuyển sang chép dán trong tùy chọn.', g_key: 'Google không chấp nhận khóa Gemini này. Bấm Dịch rồi kiểm tra lại khóa.', g_model: 'Khóa này chưa dùng được model Gemini Flash. Hãy kiểm tra trong Google AI Studio.', rate_limited: 'Đã tạm dừng vì chạm giới hạn lượt dùng Claude. Phần đã dịch được giữ lại; lát nữa bấm Dịch tiếp.', not_granted: 'Bạn chưa cho phép ứng dụng dùng Claude nên chưa dịch được. Tải lại trang rồi chọn Cho phép.', sampling_disabled: 'Tài khoản này chưa dùng được Claude trong ứng dụng.', session_expired: 'Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại rồi bấm Dịch tiếp.' };
-const why = e => WHY[e?.code] || 'Kết nối tới dịch vụ dịch bị gián đoạn. Phần đã dịch được giữ lại; bấm Dịch tiếp để làm tiếp.';
+const WHY = { g_busy: 'Máy chủ Gemini đang quá tải, đã thử nhiều model mà chưa được. Phần đã dịch được giữ lại; hãy thử lại sau ít phút hoặc chuyển sang chép dán.', g_net: 'Không kết nối được tới Google. Hãy kiểm tra mạng, VPN hoặc phần chặn nội dung của Safari rồi bấm Dịch lại.', g_place: 'Google chưa cho dùng Gemini API từ vị trí mạng này. Hãy tắt VPN nếu đang bật, hoặc chuyển sang chép dán.', g_other: 'Gemini từ chối yêu cầu này.', g_limit: 'Đã tạm dừng vì chạm giới hạn của Gemini. Phần đã dịch được giữ lại; hãy bấm Dịch tiếp sau, hoặc chuyển sang chép dán trong tùy chọn.', g_key: 'Google không chấp nhận khóa Gemini này. Bấm Dịch rồi kiểm tra lại khóa.', g_model: 'Khóa này chưa dùng được model Gemini Flash. Hãy kiểm tra trong Google AI Studio.', rate_limited: 'Đã tạm dừng vì chạm giới hạn lượt dùng Claude. Phần đã dịch được giữ lại; lát nữa bấm Dịch tiếp.', not_granted: 'Bạn chưa cho phép ứng dụng dùng Claude nên chưa dịch được. Tải lại trang rồi chọn Cho phép.', sampling_disabled: 'Tài khoản này chưa dùng được Claude trong ứng dụng.', session_expired: 'Phiên đăng nhập đã hết hạn. Hãy đăng nhập lại rồi bấm Dịch tiếp.' };
+const why = e => WHY[e?.code] && e.detail ? `${WHY[e.code]} (Google báo: ${e.detail})` : WHY[e?.code] || 'Kết nối tới dịch vụ dịch bị gián đoạn. Phần đã dịch được giữ lại; bấm Dịch tiếp để làm tiếp.';
 const stop = () => { if (job) { job.stopped = true; job.ctl.abort(); } };
 
 async function translate() {
@@ -258,7 +289,7 @@ async function translate() {
     let i = 0; const lane = async () => { while (alive() && i < queue.length) { const k = i++; await run(queue[k], firstAt[k]); } };
     await Promise.all(LOCAL ? [lane()] : [lane(), lane()]);
     if (alive() && missing.length) { const again = missing.splice(0); for (let k = 0; k < again.length && alive(); k += 20) await run(again.slice(k, k + 20)); }
-    if (doc === d0) { job = null; const left = wanted().filter(b => !d0.tr[b.id]).length; bar(err ? why(err) : me.stopped ? 'Đã dừng. Phần đã dịch được giữ lại.' : left ? `Còn ${left} đoạn chưa dịch được. Bấm Dịch tiếp để thử lại.` : undefined); if (err) $('status').dataset.hold = 1; }
+    if (doc === d0) { job = null; const left = wanted().filter(b => !d0.tr[b.id]).length; bar(err ? why(err) : me.stopped ? 'Đã dừng. Phần đã dịch được giữ lại.' : left ? `Còn ${left} đoạn chưa dịch được. Bấm Dịch tiếp để thử lại.` : /lite/.test(me.model || '') ? `Đã dịch xong. Có phần dùng ${me.model} vì model tốt hơn đang bận; hãy đối chiếu kỹ hơn.` : undefined); if (err || /lite/.test(me.model || '')) $('status').dataset.hold = 1; }
   } catch (e) { if (doc === d0) { job = null; bar(me.stopped ? 'Đã dừng. Phần đã dịch được giữ lại.' : why(e)); } }
   finally { if (job === me) job = null; if (doc === d0) { remember(); for (const d of $('pages').children) d.classList.remove('wait'); bar(); } }
 }
@@ -272,7 +303,7 @@ async function setup() {
 }
 $('quality').onchange = () => $('keybox').hidden = $('quality').value !== 'gemini';
 $('setup').onclose = () => {
-  if (!doc) return; doc.gloss = $('gloss').value.trim(); doc.range = $('range').value.trim(); prefs.quality = $('quality').value; if (prefs.gkey !== $('gkey').value.trim()) { prefs.gkey = $('gkey').value.trim(); gmodel = ''; } prefs.refs = $('refs').checked; prefs.terms = $('terms').checked; savePrefs(); remember();
+  if (!doc) return; doc.gloss = $('gloss').value.trim(); doc.range = $('range').value.trim(); prefs.quality = $('quality').value; if (prefs.gkey !== $('gkey').value.replace(/\s+/g, '')) { prefs.gkey = $('gkey').value.replace(/\s+/g, ''); gmodels = null; } prefs.refs = $('refs').checked; prefs.terms = $('terms').checked; savePrefs(); remember();
   if ($('setup').returnValue === 'yes') { setView('vi'); if (prefs.quality === 'other') relay(); else translate(); } else bar(Object.keys(doc.tr).length ? undefined : 'Đang xem bản gốc. Bấm Dịch khi sẵn sàng.');
 };
 $('go').onclick = () => job ? stop() : setup();
