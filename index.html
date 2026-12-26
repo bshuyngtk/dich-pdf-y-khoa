@@ -30,7 +30,7 @@
     <div><h3>Đối chiếu số liệu</h3><p>Mỗi đoạn được so số với bản gốc. Đoạn lệch số, thiếu trái/phải hoặc mất phủ định vào danh sách cần kiểm tra.</p></div>
     <div><h3>Sửa được từng đoạn</h3><p>Chạm vào đoạn văn trên trang để xem bản gốc, sửa lời dịch hoặc dịch lại.</p></div>
   </section>
-  <p class="fine">Chữ nằm trong hình được dịch khi dùng Claude hoặc Gemini tự động, không áp dụng cho chép dán. PDF chụp hoặc quét cần có sẵn lớp chữ (OCR). Tệp và bản dịch lưu trên máy này; phần chữ cần dịch được gửi tới dịch vụ bạn chọn (Claude, Gemini hoặc ChatGPT) và tính vào lượt dùng của bạn. Đây là bản dịch máy: hãy đối chiếu bản gốc trước khi áp dụng lâm sàng. Đừng dùng cho hồ sơ có thông tin bệnh nhân, và chỉ chia sẻ bản dịch khi giấy phép của bài cho phép. Phiên bản 5.</p>
+  <p class="fine">Chữ nằm trong hình được giữ nguyên tiếng Anh. PDF chụp hoặc quét cần có sẵn lớp chữ (OCR). Tệp và bản dịch lưu trên máy này; phần chữ cần dịch được gửi tới dịch vụ bạn chọn (Claude, Gemini hoặc ChatGPT) và tính vào lượt dùng của bạn. Đây là bản dịch máy: hãy đối chiếu bản gốc trước khi áp dụng lâm sàng. Đừng dùng cho hồ sơ có thông tin bệnh nhân, và chỉ chia sẻ bản dịch khi giấy phép của bài cho phép. Phiên bản 6.</p>
 </main>
 
 <div id="reader" hidden>
@@ -61,7 +61,6 @@
     <small>Tạo khóa tại <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a>. Khóa chỉ lưu trên máy này và chỉ gửi tới Google. Với gói miễn phí, Google có thể dùng nội dung bạn gửi để cải thiện sản phẩm. Đừng nhập khóa trên máy dùng chung.</small></div>
   <label class="tick"><input type="checkbox" id="refs" checked> Giữ tài liệu tham khảo bằng tiếng Anh</label>
   <label class="tick"><input type="checkbox" id="terms" checked> Lập bảng thuật ngữ trước khi dịch</label>
-  <label class="tick" id="figbox"><input type="checkbox" id="figs" checked> Dịch cả chữ trong hình (mỗi hình thêm một lượt gọi)</label>
   <details><summary>Bảng thuật ngữ</summary><textarea id="gloss" rows="7" aria-label="Bảng thuật ngữ" placeholder="disc herniation = thoát vị đĩa đệm"></textarea><small>Mỗi dòng một cặp: tiếng Anh = tiếng Việt. Thuật ngữ bạn ghi được ưu tiên.</small></details>
   <div class="acts"><button value="no">Đóng</button><button id="start" class="main" value="yes">Bắt đầu dịch</button></div>
 </form></dialog>
@@ -94,11 +93,6 @@
 
 <dialog id="issues"><form method="dialog"><h2>Cần kiểm tra</h2><p>Các đoạn này có thể đúng, nhưng nên so lại với bản gốc.</p><ul id="ilist"></ul><div class="acts"><button value="no">Đóng</button></div></form></dialog>
 
-<dialog id="fig"><form method="dialog">
-  <h2>Chữ trong hình</h2><p id="fsum"></p><div id="flist"></div>
-  <p class="msg" id="fmsg" role="status"></p>
-  <div class="acts"><button value="no">Đóng</button><button type="button" id="fredo">Dịch hình</button><button type="button" id="fkeep" class="main">Lưu</button></div>
-</form></dialog>
 <dialog id="out"><form method="dialog">
   <h2>Lưu PDF</h2>
   <label class="tick"><input type="radio" name="mode" id="mvi" checked> Chỉ bản dịch</label>
@@ -108,6 +102,5 @@
   <div class="acts"><button value="no">Đóng</button><button type="button" id="dosave" class="main">Lưu tệp</button></div>
 </form></dialog>
 <script src="lib/pdf.min.js"></script><script src="lib/pdf-lib.min.js"></script><script src="lib/fontkit.min.js"></script>
-<script src="engine.js"></script><script src="figures.js"></script>
-<script src="app.js"></script>
+<script src="engine.js"></script><script src="app.js"></script>
 </body></html>

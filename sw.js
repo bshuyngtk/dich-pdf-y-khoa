@@ -1,5 +1,5 @@
 /* Keeps the app's own files for offline use; always tries the network first so updates arrive. */
-const C = 'dich-pdf-5';
+const C = 'dich-pdf-6';
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', e => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', e => {
