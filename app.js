@@ -103,7 +103,11 @@ async function load(name, buf, meta) {
     Engine.markReferences(pms);
     const map = new Map(); for (const p of pms) for (const b of p.blocks) map.set(b.id, b);
     doc = { id, name, buf, pdf, pms, map, src: null, tr: meta?.tr || {}, gloss: meta?.gloss || '', seen: meta?.seen || {}, range: meta?.range || '', flags: {}, samples: {}, figs: meta?.figs || {}, layers: {} };
-    doc.pics = pms.flatMap(Figures.find);
+    doc.pics = Figures.all(pms); doc.looked = {};
+    for (const id in doc.figs) {                          // pictures already done keep their place; ones saved empty by an earlier version are tried again
+      const f = doc.figs[id]; if (!f.box) { const o = f.items?.length && pms.flatMap(p => Figures.find(p, true)).find(q => q.id === id); if (!o) { delete doc.figs[id]; continue; } f.box = { x0: o.x0, x1: o.x1, y0: o.y0, y1: o.y1 }; }
+      doc.pics = doc.pics.filter(p => p.id !== id && !(p.n === +id.split('.')[0] && f.box.x0 < p.x1 - 20 && f.box.x1 > p.x0 + 20 && f.box.y0 < p.y1 - 20 && f.box.y1 > p.y0 + 20)); doc.pics.push({ ...f.box, id, n: +id.split('.')[0] });
+    }
     doc.todo = [...map.values()].filter(b => !b.keep && !b.ref).length;
     if (!doc.todo) { say('homemsg', 'Tệp này không có lớp chữ, có thể là bản quét. Hãy chạy OCR (ví dụ ứng dụng quét có nhận dạng chữ) rồi chọn lại.'); pdf.destroy(); doc = null; return; }
     for (const k in doc.tr) flag(k);
@@ -199,7 +203,7 @@ function tap(e, d, pm) {
     const r = d.getBoundingClientRect(), v = pg.getViewport({ scale: r.width / pg.getViewport({ scale: 1 }).width }), [x, y] = Engine.fromPage(pm, ...v.convertToPdfPoint(e.clientX - r.left, e.clientY - r.top));
     const hit = pm.blocks.filter(b => !b.keep && x > b.x0 - 4 && x < b.x1 + 4 && y < b.top + 4 && y > b.bot - 4).sort((a, b) => (a.x1 - a.x0) * (a.top - a.bot) - (b.x1 - b.x0) * (b.top - b.bot))[0];
     if (hit) return edit(hit.id);
-    const f = doc?.pics.find(f => f.n === pm.n && x > f.x0 && x < f.x1 && y > f.y0 && y < f.y1); if (f) figure(f);
+    const d0 = doc; if (d0) look(d0, pm.n).then(() => { const f = doc === d0 && d0.pics.find(f => f.n === pm.n && x > f.x0 && x < f.x1 && y > f.y0 && y < f.y1); if (f) figure(f); });
   });
 }
 const setView = v => { view = v; $('vVi').setAttribute('aria-pressed', v === 'vi'); $('vEn').setAttribute('aria-pressed', v === 'en'); draw(); };
@@ -298,23 +302,28 @@ async function translate() {
     let i = 0; const lane = async () => { while (alive() && i < queue.length) { const k = i++; await run(queue[k], firstAt[k]); } };
     await Promise.all(LOCAL ? [lane()] : [lane(), lane()]);
     if (alive() && missing.length) { const again = missing.splice(0); for (let k = 0; k < again.length && alive(); k += 20) await run(again.slice(k, k + 20)); }
-    let nofig = 0; const pics = prefs.figs !== false && await canSee() ? todoFigs() : [];
+    let nofig = 0; let pics = [];
+    if (prefs.figs !== false && alive() && await canSee()) { me.step = 'Đang tìm hình trong các trang'; bar(); for (const n of [...pick(d0.range, d0.pms.length)]) if (alive()) { await look(d0, n); if (n % 4 === 0) await sleep(0); } if (alive()) pics = todoFigs(); }
     for (let k = 0; k < pics.length && alive(); k++) {
       me.step = `Đang dịch chữ trong hình ${k + 1}/${pics.length}`; bar();
       try { await askFig(d0, pics[k], sample, me.ctl.signal); } catch (e) { if (['g_unread', 'refused', 'empty_completion', 'image_rejected'].includes(e?.code)) nofig++; else if (!me.stopped) err = e; }
     }
-    if (doc === d0) { job = null; const left = wanted().filter(b => !d0.tr[b.id]).length; bar(err ? why(err) : me.stopped ? 'Đã dừng. Phần đã dịch được giữ lại.' : nofig && !left ? `Đã dịch xong phần chữ, còn ${nofig} hình chưa đọc được. Chạm vào hình để thử lại.` : left ? `Còn ${left} đoạn chưa dịch được. Bấm Dịch tiếp để thử lại.` : /lite/.test(me.model || '') ? `Đã dịch xong. Có phần dùng ${me.model} vì model tốt hơn đang bận; hãy đối chiếu kỹ hơn.` : undefined); if (err || nofig || /lite/.test(me.model || '')) $('status').dataset.hold = 1; }
+    if (doc === d0) { job = null; const left = wanted().filter(b => !d0.tr[b.id]).length; bar(err ? why(err) : me.stopped ? 'Đã dừng. Phần đã dịch được giữ lại.' : !left && pics.length && !nofig && !/lite/.test(me.model || '') ? `Đã dịch xong, gồm ${pics.length} hình. Chạm vào đoạn văn hoặc hình để xem và sửa.` : nofig && !left ? `Đã dịch xong phần chữ, còn ${nofig} hình chưa đọc được. Chạm vào hình để thử lại.` : left ? `Còn ${left} đoạn chưa dịch được. Bấm Dịch tiếp để thử lại.` : /lite/.test(me.model || '') ? `Đã dịch xong. Có phần dùng ${me.model} vì model tốt hơn đang bận; hãy đối chiếu kỹ hơn.` : undefined); if (err || nofig || pics.length || /lite/.test(me.model || '')) $('status').dataset.hold = 1; }
   } catch (e) { if (doc === d0) { job = null; bar(me.stopped ? 'Đã dừng. Phần đã dịch được giữ lại.' : why(e)); } }
   finally { if (job === me) job = null; if (doc === d0) { remember(); for (const d of $('pages').children) d.classList.remove('wait'); bar(); } }
 }
 
 /* ---------- sheets ---------- */
 /* ---------- words inside pictures ---------- */
+async function look(d0, n) {
+  if (d0.looked[n]) return; d0.looked[n] = true; const mine = d0.pics.filter(f => f.n === n), done = mine.filter(f => d0.figs[f.id]);
+  try { const l = await Figures.scan(d0.pdf, d0.pms[n - 1], mine); d0.pics = [...d0.pics.filter(f => f.n !== n), ...done, ...l.filter(f => !done.some(o => o.id === f.id || (f.x0 < o.x1 - 20 && f.x1 > o.x0 + 20 && f.y0 < o.y1 - 20 && f.y1 > o.y0 + 20)))]; } catch (e) { console.warn('tìm hình', n, e); }
+}
 const todoFigs = () => { const p = pick(doc.range, doc.pms.length); return doc.pics.filter(f => p.has(f.n) && !doc.figs[f.id]); };
 async function askFig(d0, f, sample, signal) {
   const pm = d0.pms[f.n - 1], c = await Figures.crop(d0.pdf, pm, f), pic = LOCAL ? { image: c.toDataURL('image/jpeg', .9).split(',')[1] } : { ...model(), cache: false, images: [await new Promise(r => c.toBlob(r, 'image/jpeg', .92))] }; c.width = c.height = 0;
   const { text } = await sample(Figures.PROMPT + (d0.gloss ? `\n\nGlossary:\n${d0.gloss}` : ''), { signal, ...pic }), items = Figures.parse(text, pm, f); if (!items) throw { code: 'g_unread' };
-  if (doc !== d0) return; d0.figs[f.id] = { items }; delete d0.layers[f.id]; remember(); touch([f.id]);
+  if (doc !== d0) return; d0.figs[f.id] = { items, box: { x0: f.x0, x1: f.x1, y0: f.y0, y1: f.y1 } }; delete d0.layers[f.id]; remember(); touch([f.id]);
 }
 let fig = null, fbusy = null;
 async function figure(f, note = '') {

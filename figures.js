@@ -3,10 +3,42 @@
    Vietnamese over them in small patches laid on top. The original picture underneath is never changed. */
 const Figures = (() => {
   const W = b => b.x1 - b.x0, H = b => b.y1 - b.y0;
-  function find(pm) {
+  const words = (pm, r) => pm.blocks.filter(b => !b.keep && (b.x0 + b.x1) / 2 > r.x0 && (b.x0 + b.x1) / 2 < r.x1 && (b.top + b.bot) / 2 > r.y0 && (b.top + b.bot) / 2 < r.y1).length;
+  const key = (n, r) => `${n}.p${Math.round(r.x0 / 4)}_${Math.round(r.y0 / 4)}_${Math.round(r.x1 / 4)}_${Math.round(r.y1 / 4)}`, named = (n, l) => l.map(b => ({ x0:b.x0, x1:b.x1, y0:b.y0, y1:b.y1, n, id:key(n, b) }));
+  const over = (a, b) => Math.max(0, Math.min(a.x1, b.x1) - Math.max(a.x0, b.x0)) * Math.max(0, Math.min(a.y1, b.y1) - Math.max(a.y0, b.y0)), area = b => W(b) * H(b), big = b => W(b) > 100 && H(b) > 65;
+  /* pictures placed in the file, without the watermarks and logos that come back page after page */
+  function all(pms) {
+    const seen = new Map(), l = pms.map(pm => { const f = find(pm).filter(b => words(pm, b) < 3); for (const b of f) { const k = key('', b); seen.set(k, (seen.get(k) || 0) + 1); } return f; });
+    for (const pm of pms) for (const k of new Set(pm.shapes.filter(b => b.img && W(b) > 60).map(b => key('', b)))) seen.set('s' + k, (seen.get('s' + k) || 0) + 1);
+    return l.flatMap((f, i) => named(pms[i].n, f.filter(b => (seen.get(key('', b)) || 0) < 3 && (seen.get('s' + key('', b)) || 0) < 3)));
+  }
+  /* look at the printed page itself: whatever is left once the text layer is taken away, however it was drawn */
+  async function scan(pdf, pm, known) {
+    if (pm.blocks.some(b => b.hidden)) return [];
+    const pg = await pdf.getPage(pm.n), s = 1, v = pg.getViewport({ scale:s }), c = document.createElement('canvas'); c.width = Math.round(v.width); c.height = Math.round(v.height); const g = c.getContext('2d', { willReadFrequently:true });
+    await pg.render({ canvasContext:g, viewport:v }).promise; const d = g.getImageData(0, 0, c.width, c.height).data, w = c.width, h = c.height; c.width = c.height = 0;
+    const G = 4, gw = Math.ceil(w / G), gh = Math.ceil(h / G), ink = new Uint8Array(gw * gh);
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const k = (y * w + x) * 4; if (Math.min(d[k], d[k + 1], d[k + 2]) < 236) ink[(y / G | 0) * gw + (x / G | 0)] = 1; }
+    const spot = (x, y) => v.convertToViewportPoint(...Engine.toPage(pm, x, y));
+    for (const b of pm.blocks) { const p = spot(b.x0 - 2, b.top + 3), q = spot(b.x1 + 2, b.bot - 3); for (let y = Math.max(0, Math.floor(Math.min(p[1], q[1]) / G)); y <= Math.min(gh - 1, Math.floor(Math.max(p[1], q[1]) / G)); y++) for (let x = Math.max(0, Math.floor(Math.min(p[0], q[0]) / G)); x <= Math.min(gw - 1, Math.floor(Math.max(p[0], q[0]) / G)); x++) ink[y * gw + x] = 0; }
+    const out = [];
+    for (let i = 0; i < ink.length; i++) if (ink[i] === 1) {
+      const q = [i], r = [gw, gh, 0, 0]; let n = 0; ink[i] = 2;
+      while (q.length) { const j = q.pop(), x = j % gw, y = (j - x) / gw; n++; r[0] = Math.min(r[0], x); r[1] = Math.min(r[1], y); r[2] = Math.max(r[2], x); r[3] = Math.max(r[3], y); for (let a = -3; a < 4; a++) for (let b = -3; b < 4; b++) { const X = x + a, Y = y + b, z = Y * gw + X; if (X >= 0 && Y >= 0 && X < gw && Y < gh && ink[z] === 1) { ink[z] = 2; q.push(z); } } }
+      const P = (x, y) => Engine.fromPage(pm, ...v.convertToPdfPoint(x * G, y * G)), a = P(r[0], r[1]), b = P(r[2] + 1, r[3] + 1), box = { x0:Math.min(a[0], b[0]), x1:Math.max(a[0], b[0]), y0:Math.min(a[1], b[1]), y1:Math.max(a[1], b[1]) };
+      if (n > .06 * (r[2] - r[0] + 1) * (r[3] - r[1] + 1)) out.push(box);
+    }
+    let l = out.filter(b => W(b) > 24 && H(b) > 16);
+    for (let more = true; more;) { more = false; for (let i = 0; i < l.length && !more; i++) for (let j = i + 1; j < l.length && !more; j++) { const a = l[i], b = l[j]; if (a.x0 - 10 > b.x1 || b.x0 - 10 > a.x1 || a.y0 - 10 > b.y1 || b.y0 - 10 > a.y1) continue; const u = { x0:Math.min(a.x0, b.x0), x1:Math.max(a.x1, b.x1), y0:Math.min(a.y0, b.y0), y1:Math.max(a.y1, b.y1) }; if (words(pm, u) > 2) continue; l.splice(j, 1); l[i] = u; more = true; } }
+    l = l.filter(b => big(b) && words(pm, b) < 3 && area(b) < .92 * area(pm.view));
+    /* the larger of the two views of one picture wins */
+    const keep = known.filter(k => !l.some(b => over(k, b) > .5 * area(k) && area(b) > 1.25 * area(k))); return [...keep, ...named(pm.n, l.filter(b => !keep.some(k => over(k, b) > .5 * Math.min(area(k), area(b)))))].sort((a, b) => b.y1 - a.y1);
+  }
+  function find(pm, old) {
     if (pm.blocks.some(b => b.hidden)) return [];                      // a scan: the page itself is the picture
     const pw = W(pm.view), ph = H(pm.view), clip = b => ({ x0:Math.max(b.x0, pm.view.x0), x1:Math.min(b.x1, pm.view.x1), y0:Math.max(b.y0, pm.view.y0), y1:Math.min(b.y1, pm.view.y1) });
-    let l = pm.shapes.filter(b => b.img).map(clip).filter(b => W(b) > 30 && H(b) > 30 && W(b) * H(b) < .92 * pw * ph);
+    let l = pm.shapes.filter(b => b.img).map(clip).filter(b => (old ? W(b) > 30 && H(b) > 30 : W(b) > 2 && H(b) > 2) && W(b) * H(b) < .92 * pw * ph);
+    if (l.length > 400) l = l.slice(0, 400);
     for (let again = true; again;) {                                   // tiles and panels of one figure
       again = false;
       for (let i = 0; i < l.length && !again; i++) for (let j = i + 1; j < l.length && !again; j++) {
@@ -114,5 +146,5 @@ Leave out: items that need no translation (only numbers, units, panel letters, p
     await fonts(); const { out:c, rects } = layer(await crop(pdf, pm, f), items), blob = await new Promise(r => c.toBlob(r, 'image/jpeg', .93)), o = Engine.toPage(pm, f.x0, f.y0), a = Engine.toPage(pm, f.x1, f.y0), b = Engine.toPage(pm, f.x0, f.y1); c.width = c.height = 0;
     return { rects, jpg:new Uint8Array(await blob.arrayBuffer()), m:[a[0] - o[0], a[1] - o[1], b[0] - o[0], b[1] - o[1], o[0], o[1]] };
   }
-  return { find, crop, parse, overlay, layer, fonts, live, PROMPT };
+  return { find, all, scan, crop, parse, overlay, layer, fonts, live, PROMPT };
 })();
