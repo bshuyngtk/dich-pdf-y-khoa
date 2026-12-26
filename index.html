@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="vi"><head><meta charset="utf-8">
+<title>Dịch PDF y khoa</title>
+<meta name="claude:search" content="Ứng dụng dịch bài báo và guideline y khoa PDF sang tiếng Việt, giữ nguyên cột, bảng, hình và chú thích. Chọn tệp PDF hoặc dán link để tìm PDF, dịch bằng Claude, Gemini hoặc chép dán qua ChatGPT, xem bản dịch trên đúng trang gốc, sửa từng đoạn, kiểm tra số liệu rồi lưu PDF hoặc bản song ngữ. Medical PDF translator, layout-preserving, teal and yellow, phone first.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:ital,wght@0,400;0,500;0,700;1,400&display=swap">
+<link rel="stylesheet" href="app.css"></head><body>
+<main id="home">
+  <header>
+    <div class="top"><b>Dịch PDF y khoa</b><claude-share></claude-share></div>
+    <div class="hero">
+      <div class="say">
+        <h1>Bài báo tiếng Anh, đọc bằng tiếng Việt trên đúng trang gốc</h1>
+        <label class="pick"><input type="file" id="file" accept="application/pdf,.pdf"><span>Chọn tệp PDF</span></label>
+        <p id="homemsg" role="status">Lấy từ Tệp, iCloud Drive hoặc Google Drive.</p>
+        <form id="linkf"><label for="link">Hoặc dán link bài báo</label><div><input id="link" type="text" inputmode="url" autocomplete="off" placeholder="https://pmc.ncbi.nlm.nih.gov/..."><button>Tìm PDF</button></div></form>
+      </div>
+      <div class="art" aria-hidden="true">
+        <div class="sheet en"><h4>Lumbar disc herniation: surgery or conservative care?</h4><div class="cols"><p>Patients with persistent radicular pain after 6 weeks were randomised to early microdiscectomy or prolonged conservative treatment.</p><p>Leg pain improved faster in the surgical group. Disability scores were similar at 12 months.</p></div></div>
+        <div class="sheet vi"><h4>Thoát vị đĩa đệm thắt lưng: phẫu thuật hay điều trị bảo tồn?</h4><div class="cols"><p>Bệnh nhân còn <mark>đau rễ thần kinh</mark> kéo dài sau 6 tuần được phân ngẫu nhiên vào nhóm vi phẫu lấy đĩa đệm sớm hoặc điều trị bảo tồn kéo dài.</p><div>
+          <svg viewBox="0 0 120 104"><rect width="120" height="104" fill="#10272d"/><g fill="#d9e6e4" stroke="#8fb0b0" stroke-width="1.5"><path d="M30 6q22 5 42 0q-3 11 0 20q-21-5-42 0q3-10 0-20z"/><path d="M27 38q23 5 44 1q-3 10 0 19q-22-4-44 0q3-10 0-20z"/><path d="M31 71q22 4 43 0q-3 10 1 20q-23-4-44 0q3-10 0-20z"/></g><path d="M31 28q20 5 41 1v7q-21 3-43 0z" fill="#7fa5a8"/><path d="M29 61q22-3 42 0q14 1 13 5q-2 5-11 3q-21 3-43 0z" fill="#ffd83d"/><path d="M88 0q-5 30 3 52q4 22-1 52" fill="none" stroke="#7fa5a8" stroke-width="7"/></svg>
+          <small><b>Hình 1.</b> Khối thoát vị chèn ép rễ thần kinh.</small></div></div></div>
+        <em>Trang minh họa</em>
+      </div>
+    </div>
+  </header>
+  <section id="recent" hidden><h2>Tài liệu gần đây</h2><ul id="list"></ul></section>
+  <section class="facts">
+    <div><h3>Giữ nguyên trang</h3><p>Hình, bảng, màu, cột, chỉ số trên dưới và số trang ở đúng chỗ. Ô chỉ có số được giữ nguyên từ bản gốc.</p></div>
+    <div><h3>Đối chiếu số liệu</h3><p>Mỗi đoạn được so số với bản gốc. Đoạn lệch số, thiếu trái/phải hoặc mất phủ định vào danh sách cần kiểm tra.</p></div>
+    <div><h3>Sửa được từng đoạn</h3><p>Chạm vào đoạn văn trên trang để xem bản gốc, sửa lời dịch hoặc dịch lại.</p></div>
+  </section>
+  <p class="fine">Chữ nằm trong ảnh không dịch được. PDF chụp hoặc quét cần có sẵn lớp chữ (OCR). Tệp và bản dịch lưu trên máy này; phần chữ cần dịch được gửi tới dịch vụ bạn chọn (Claude, Gemini hoặc ChatGPT) và tính vào lượt dùng của bạn. Đây là bản dịch máy: hãy đối chiếu bản gốc trước khi áp dụng lâm sàng. Đừng dùng cho hồ sơ có thông tin bệnh nhân, và chỉ chia sẻ bản dịch khi giấy phép của bài cho phép.</p>
+</main>
+
+<div id="reader" hidden>
+  <nav>
+    <button id="back" aria-label="Về danh sách"><svg viewBox="0 0 24 24"><path d="M15 4l-8 8 8 8"/></svg></button>
+    <b id="name"></b>
+    <button id="zoomout" aria-label="Thu nhỏ"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
+    <button id="zoomin" aria-label="Phóng to"><svg viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></svg></button>
+  </nav>
+  <div id="pages" tabindex="0"></div>
+  <footer>
+    <div id="prog" hidden><i></i></div>
+    <p id="status" role="status"></p>
+    <div class="row">
+      <div class="seg" role="group" aria-label="Chế độ xem"><button id="vVi" aria-pressed="true">Bản dịch</button><button id="vEn" aria-pressed="false">Bản gốc</button></div>
+      <button id="check" hidden></button>
+      <button id="go" class="main">Dịch</button>
+      <button id="save" class="main" hidden>Lưu PDF</button>
+    </div>
+  </footer>
+</div>
+
+<dialog id="setup"><form method="dialog">
+  <h2>Dịch tài liệu</h2><p id="sum"></p>
+  <label for="range">Trang cần dịch</label><input id="range" placeholder="Tất cả" inputmode="text" autocomplete="off"><small>Ví dụ 1-5, 8. Để trống là dịch tất cả.</small>
+  <label for="quality">Cách dịch</label><select id="quality"><option value="opus">Kỹ (Claude Opus)</option><option value="fast">Tiết kiệm lượt Claude hơn</option><option value="gemini">Gemini tự động (khóa API của bạn)</option><option value="other">Chép dán qua ChatGPT, Gemini</option></select>
+  <div id="keybox" hidden><label for="gkey">Khóa Gemini API</label><input id="gkey" placeholder="Dán khóa vào đây" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <small>Tạo khóa tại <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a>. Khóa chỉ lưu trên máy này và chỉ gửi tới Google. Với gói miễn phí, Google có thể dùng nội dung bạn gửi để cải thiện sản phẩm. Đừng nhập khóa trên máy dùng chung.</small></div>
+  <label class="tick"><input type="checkbox" id="refs" checked> Giữ tài liệu tham khảo bằng tiếng Anh</label>
+  <label class="tick"><input type="checkbox" id="terms" checked> Lập bảng thuật ngữ trước khi dịch</label>
+  <details><summary>Bảng thuật ngữ</summary><textarea id="gloss" rows="7" aria-label="Bảng thuật ngữ" placeholder="disc herniation = thoát vị đĩa đệm"></textarea><small>Mỗi dòng một cặp: tiếng Anh = tiếng Việt. Thuật ngữ bạn ghi được ưu tiên.</small></details>
+  <div class="acts"><button value="no">Đóng</button><button id="start" class="main" value="yes">Bắt đầu dịch</button></div>
+</form></dialog>
+
+<dialog id="web"><form method="dialog">
+  <h2>Lấy PDF của bài này</h2><p id="wnote"></p>
+  <a id="wpdf" class="go" target="_blank" rel="noopener">Mở PDF của bài</a><a id="wpage" class="go alt" target="_blank" rel="noopener">Mở trang web</a>
+  <h3>Nếu mở ra PDF</h3><p>Bấm Chia sẻ, chọn Lưu vào Tệp.</p>
+  <h3>Nếu chỉ có trang web (Safari)</h3><p>Bấm Chia sẻ, chọn Tùy chọn ở đầu bảng, chọn PDF, rồi Lưu vào Tệp. Hình và bảng trên trang được giữ lại.</p>
+  <p>Xong quay lại đây và chọn tệp vừa lưu.</p>
+  <div class="acts"><button value="no">Đóng</button><button type="button" id="wpick" class="main">Chọn tệp đã lưu</button></div>
+</form></dialog>
+
+<dialog id="relay"><form method="dialog">
+  <h2>Dịch qua ChatGPT, Gemini</h2><p id="rstep"></p>
+  <button type="button" id="rcopy" class="main">Chép nội dung</button>
+  <p>Dán vào ChatGPT hoặc Gemini, chờ trả lời xong rồi chép toàn bộ câu trả lời. Nên dùng cùng một cuộc trò chuyện cho cả bài.</p>
+  <label for="rans">Câu trả lời</label><textarea id="rans" rows="6" placeholder="Dán câu trả lời vào đây"></textarea>
+  <p class="msg" id="rmsg" role="status"></p>
+  <div class="acts"><button value="no">Để sau</button><button type="button" id="rok" class="main">Đưa vào trang</button></div>
+</form></dialog>
+
+<dialog id="edit"><form method="dialog">
+  <h2>Đoạn văn</h2><p id="why" hidden></p>
+  <h3>Bản gốc</h3><p id="esrc"></p>
+  <label for="etxt">Bản dịch</label><textarea id="etxt" rows="8"></textarea>
+  <p class="msg" id="emsg" role="status"></p>
+  <div class="acts"><button value="no">Đóng</button><button type="button" id="redo">Dịch lại</button><button type="button" id="keep" class="main">Lưu</button></div>
+</form></dialog>
+
+<dialog id="issues"><form method="dialog"><h2>Cần kiểm tra</h2><p>Các đoạn này có thể đúng, nhưng nên so lại với bản gốc.</p><ul id="ilist"></ul><div class="acts"><button value="no">Đóng</button></div></form></dialog>
+
+<dialog id="out"><form method="dialog">
+  <h2>Lưu PDF</h2>
+  <label class="tick"><input type="radio" name="mode" id="mvi" checked> Chỉ bản dịch</label>
+  <label class="tick"><input type="radio" name="mode" id="mboth"> Song ngữ: trang gốc rồi đến trang dịch</label>
+  <p class="msg" id="omsg" role="status"></p>
+  <div id="ready" hidden><a id="dl" class="go">Tải PDF xuống</a><button type="button" id="share" hidden>Chia sẻ hoặc Lưu vào Tệp</button></div>
+  <div class="acts"><button value="no">Đóng</button><button type="button" id="dosave" class="main">Lưu tệp</button></div>
+</form></dialog>
+<script src="lib/pdf.min.js"></script><script src="lib/pdf-lib.min.js"></script><script src="lib/fontkit.min.js"></script>
+<script src="engine.js"></script><script src="app.js"></script>
+</body></html>
